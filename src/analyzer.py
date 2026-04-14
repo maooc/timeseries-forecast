@@ -11,18 +11,14 @@ def calculate_rolling_statistics(df, windows=[7, 14, 30]):
     df = df.sort_values('date')
     
     for window in windows:
-        shifted_sales = df['sales'].shift(1)
-        
-        expanding_mean = shifted_sales.expanding(min_periods=1).mean()
-        
-        rolling_base = shifted_sales.rolling(window=window, min_periods=1)
+        rolling_base = df['sales'].rolling(window=window, min_periods=1)
         
         rolling_mean = rolling_base.mean()
         
-        rolling_std_adjusted = rolling_base.std() * np.sqrt(window / (window - 1))
+        rolling_std = rolling_base.std()
         
-        df[f'rolling_mean_{window}'] = rolling_mean.fillna(expanding_mean)
-        df[f'rolling_std_{window}'] = rolling_std_adjusted
+        df[f'rolling_mean_{window}'] = rolling_mean
+        df[f'rolling_std_{window}'] = rolling_std
     
     return df
 
@@ -34,40 +30,25 @@ def calculate_lagged_features(df, lags=[1, 7, 14]):
     
     return df
 
-def decompose_time_series(df):
-    n = len(df)
-    t = np.arange(n)
-    
+def decompose_time_series(df, period=7):
+    df = df.sort_values('date')
     sales = df['sales'].values
+    n = len(sales)
     
-    trend = np.polyfit(t, sales, 1)
-    trend_component = trend[0] * t + trend[1]
+    trend_component = pd.Series(sales).rolling(window=period, center=True, min_periods=1).mean().values
     
     detrended = sales - trend_component
     
-    period = 365
-    
-    seasonal_matrix = np.zeros((period, (n + period - 1) // period))
-    
-    for i in range(n):
-        row = i % period
-        col = i // period
-        seasonal_matrix[row, col] = detrended[i]
-    
-    seasonal_averages = np.nanmean(np.where(seasonal_matrix != 0, seasonal_matrix, np.nan), axis=1)
-    seasonal_averages = np.nan_to_num(seasonal_averages, nan=0)
-    
-    seasonal_normalized = seasonal_averages - np.mean(seasonal_averages)
-    
-    seasonal = np.tile(seasonal_normalized, (n + period - 1) // period)[:n]
+    seasonal_indices = np.arange(n) % period
+    seasonal = np.zeros(n)
+    for i in range(period):
+        seasonal[seasonal_indices == i] = np.mean(detrended[seasonal_indices == i])
     
     residual = detrended - seasonal
     
-    residual_smoothed = pd.Series(residual).rolling(window=7, center=True, min_periods=1).mean().values
-    
     df['trend_component'] = trend_component
     df['seasonal_component'] = seasonal
-    df['residual_component'] = residual_smoothed
+    df['residual_component'] = residual
     
     return df
 
@@ -110,20 +91,10 @@ def calculate_exponential_smoothing(df, alpha=0.3):
     smoothed = np.zeros(n)
     smoothed[0] = sales[0]
     
-    trend_component = np.zeros(n)
-    trend_component[0] = 0
-    
     for i in range(1, n):
         smoothed[i] = alpha * sales[i] + (1 - alpha) * smoothed[i-1]
-        
-        if i > 1:
-            trend_component[i] = 0.1 * (smoothed[i] - smoothed[i-1]) + 0.9 * trend_component[i-1]
     
-    forecast_adjusted = smoothed + trend_component * 0.5
-    
-    forecast_clipped = np.clip(forecast_adjusted, sales.min() * 0.5, sales.max() * 1.5)
-    
-    df['exp_smoothed'] = forecast_clipped
+    df['exp_smoothed'] = smoothed
     
     return df
 
